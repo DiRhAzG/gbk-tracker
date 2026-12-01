@@ -50,7 +50,7 @@ let lastFullScan = 0;
 let lastSeen = 0;          // last time the box was visible
 let shownPhase: number | null = null;  // 0 = box visible but number not recognised
 
-/** Reads the phase number from a capture whose top-left is at the box's text origin (Â± POS_PAD). */
+/** Reads the phase number from a capture whose top-left is at the box's text origin (Ã‚Â± POS_PAD). */
 function readPhase(img: a1lib.ImgRef, n: Needles): number {
     for (const { phase, img: needle } of n.phases) {
         if (img.findSubimage(needle).length) return phase;
@@ -141,6 +141,7 @@ let fightOver = false;
 
 /** Clears the spec cycle. `dead` = boss died (keep it cleared until the next fight). */
 function resetFight(dead: boolean) {
+    latestAttackAt = 0;
     specPhase = null; specIndex = 0; group = null;
     fightOver = dead;
     renderSpecs();
@@ -151,12 +152,18 @@ function resetFight(dead: boolean) {
  * first spec at/after where we were that has all the tags heard so far, and move past it.
  * That self-corrects if we ever drift (e.g. in P4, bleed + meatball can only be #4).
  */
+let latestAttackAt = 0;
 function onSpecTag(tag: SpecTag, at = Date.now()) {
+    if (at < latestAttackAt) {
+        debug('attack-stale', {tag, at, latestAttackAt});
+        return;
+    }
     debug("attack-tag", {tag, specPhase, specIndex, fightOver});
     if (tag === "startfight") { resetFight(false); updateSpecPhase(1); lastSeen = Date.now(); shownPhase = 1; setStatus("Phase 1", "watching"); return; }
     if (tag === "death") { resetFight(true); return; }
     if (tag === "newfight") { resetFight(false); return; }
     if (specPhase === null || tag === "persist") { debug("attack-ignored", {reason: specPhase === null ? "no phase" : "persist"}); return; }
+    latestAttackAt = Math.max(latestAttackAt, at);
     const now = at;
     if (!group || now - group.at > SPEC_GROUP_MS) {
         group = { at: now, startIndex: specIndex, tags: new Set() };
@@ -175,7 +182,7 @@ function onSpecTag(tag: SpecTag, at = Date.now()) {
         }
     }
     debug("attack-result", {heard, specPhase, specIndex});
-    renderSpecs(true);  // chat comes a little before the spec lands, so show it after a delay
+    renderSpecs(true, at);  // chat comes a little before the spec lands, so show it after a delay
 }
 
 const chat = new SpecChat(onSpecTag);
@@ -223,12 +230,14 @@ function updateSpecPhase(phase: number | null) {
 const DISPLAY_DELAY_MS = 2000;
 let pendingRender: ReturnType<typeof setTimeout> | null = null;
 
-function renderSpecs(delayed = false) {
+function renderSpecs(delayed = false, at = Date.now()) {
+    const delay = Math.max(0, at + DISPLAY_DELAY_MS - Date.now());
+    if (delay === 0) delayed = false;
     if (delayed) {
         // One timer per spec: extra lines of the same spec don't push it back.
         // drawSpecs() reads the state when it fires, so it shows the latest result.
         if (pendingRender === null) {
-            pendingRender = setTimeout(() => { pendingRender = null; drawSpecs(); }, DISPLAY_DELAY_MS);
+            pendingRender = setTimeout(() => { pendingRender = null; drawSpecs(); }, delay);
         }
         return;
     }
@@ -250,7 +259,7 @@ function tick() {
     if (!window.alt1) return;
     if (!alt1.permissionPixel) { setStatus("Pixel permission needed", ""); return; }
     if (!alt1.rsLinked) { setStatus("RuneScape not found", ""); return; }
-    if (!needles) { setStatus("Loadingâ€¦", ""); return; }
+    if (!needles) { setStatus("LoadingÃ¢â‚¬Â¦", ""); return; }
 
     const now = Date.now();
     let phase = checkAtLastPos(needles);
@@ -279,7 +288,7 @@ function tick() {
     else setStatus(`Phase ${shownPhase}`, "watching");
 }
 
-setupDebug(() => ({specPhase, specIndex, fightOver, shownPhase, lastPos, group: group && {...group, tags: Array.from(group.tags)}}));
+setupDebug(() => ({specPhase, specIndex, fightOver, shownPhase, lastPos, displayedAttack: specNextEl.textContent, latestAttackAt, chat: chat.health(), group: group && {...group, tags: Array.from(group.tags)}}));
 
 if (window.alt1) {
     alt1.identifyAppUrl("./appconfig.json");

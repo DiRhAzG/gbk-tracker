@@ -11,6 +11,7 @@ export type SpecTag = "bleed" | "crosscut" | "lunge" | "meatball" | "waves" | "d
 // Matched against a normalised line (lowercase letters only, 0->o and i/j/! folded to l to absorb OCR slips).
 const PHRASES: { tag: SpecTag, text: string }[] = [
     { tag: "startfight", text: "Are you so hungry for death" },
+    { tag: "startfight", text: "Just give in. Join us" },
     { tag: "lunge", text: "Nowhere is beyond our reach" },
     { tag: "crosscut", text: "Fall in line" },
     { tag: "crosscut", text: "Suffer unto me" },
@@ -39,6 +40,9 @@ const FIND_RETRY_MS = 2000;
 export class SpecChat {
     private reader = new ChatBoxReader();
     private lastFindAttempt = 0;
+    private failures = 0;
+    private lastRecognized: {tag: SpecTag, at: number} | null = null;
+    health() { return {found: !!this.reader.pos, failures: this.failures, lastRecognized: this.lastRecognized}; }
     private seen = new Map<string, number>();
     private untimedVisible = new Set<SpecTag>();
     constructor(private onTag: (tag: SpecTag, at?: number) => void) {
@@ -47,6 +51,7 @@ export class SpecChat {
         // Only the colours we need (fewer colours = more accurate OCR), measured in-game.
         this.reader.readargs = {
             colors: [
+                a1lib.mixColor(159, 255, 159),
                 a1lib.mixColor(153, 255, 153),  // boss message text (pale green)
                 a1lib.mixColor(131, 19, 56),    // "Lady Karmina Ghrazi" name
                 a1lib.mixColor(109, 87, 135),   // "Lord Vasily Ghrazi" name
@@ -66,7 +71,14 @@ export class SpecChat {
             return;
         }
         let lines: { text: string }[] | null = null;
-        try { lines = this.reader.read(); debug("chat-read", {position: this.reader.pos, count: lines?.length ?? null}, 5000); } catch (e) { debug("chat-read-error", String(e), 5000); }
+        try { lines = this.reader.read(); this.failures = 0; debug("chat-read", {position: this.reader.pos, count: lines?.length ?? null}, 5000); } catch (e) {
+            debug("chat-read-error", String(e), 5000);
+            if (++this.failures >= 3) { this.reader.pos = null; debug('chat-reacquire'); }
+        }
+        const status = document.getElementById('chat-health');
+        if (status) status.textContent = !this.reader.pos ? 'Searching for chat…' : this.lastRecognized
+            ? `Chat found · last: ${this.lastRecognized.tag} (${Math.max(0, Math.floor((Date.now() - this.lastRecognized.at) / 1000))}s ago)`
+            : 'Chat found · waiting for readable attack text';
         if (!lines) return;
         const visible = new Set<SpecTag>();
         let precedingTime: string | null = null;
@@ -77,7 +89,11 @@ export class SpecChat {
             if (stamp) precedingTime = stamp.slice(1).join(':');
             const tag = matchSpecLine(text);
             debug("chat-line", {text, normalized: normalise(text), tag});
-            if (!tag) continue;
+            if (!tag) {
+                // Only a timestamp-only line can lend its timestamp to the next line.
+                if (!/^\[?\d{2}:\d{2}:\d{2}[^a-zA-Z]*$/.test(text)) precedingTime = null;
+                continue;
+            }
             visible.add(tag);
             const timestamp = precedingTime;
             // Consume a standalone timestamp for the following line only.
@@ -99,6 +115,7 @@ export class SpecChat {
             if (timestamp) this.seen.set(key, now);
             if (this.seen.size > 1000) this.seen.delete(this.seen.keys().next().value);
             debug('chat-event', {tag, timestamp, at});
+            this.lastRecognized = {tag, at};
             this.onTag(tag, at);
         }
         this.untimedVisible = visible;
