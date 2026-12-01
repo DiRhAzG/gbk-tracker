@@ -5,10 +5,12 @@ import ChatBoxReader from "alt1/chatbox";
 /** Things the boss says in chat. Tiles has no line (it always comes with bleed). */
 export type SpecTag = "bleed" | "crosscut" | "lunge" | "meatball" | "waves" | "diamond" | "mindflail" | "persist"
     | "death"      // boss died
+    | "startfight"
     | "newfight";  // new instance session started (also covers a failed kill)
 
 // Matched against a normalised line (lowercase letters only, 0->o and i/j/! folded to l to absorb OCR slips).
 const PHRASES: { tag: SpecTag, text: string }[] = [
+    { tag: "startfight", text: "Are you so hungry for death" },
     { tag: "lunge", text: "Nowhere is beyond our reach" },
     { tag: "crosscut", text: "Fall in line" },
     { tag: "crosscut", text: "Suffer unto me" },
@@ -37,8 +39,10 @@ const FIND_RETRY_MS = 2000;
 export class SpecChat {
     private reader = new ChatBoxReader();
     private lastFindAttempt = 0;
-    constructor(private onTag: (tag: SpecTag) => void) {
-        this.reader.diffRead = true;
+    private seen = new Map<string, number>();
+    private untimedVisible = new Set<SpecTag>();
+    constructor(private onTag: (tag: SpecTag, at?: number) => void) {
+        this.reader.diffRead = false; // Read full frames; deduplicate recognized events ourselves.
         this.reader.diffReadUseTimestamps = true;
         // Only the colours we need (fewer colours = more accurate OCR), measured in-game.
         this.reader.readargs = {
@@ -64,12 +68,39 @@ export class SpecChat {
         let lines: { text: string }[] | null = null;
         try { lines = this.reader.read(); debug("chat-read", {position: this.reader.pos, count: lines?.length ?? null}, 5000); } catch (e) { debug("chat-read-error", String(e), 5000); }
         if (!lines) return;
+        const visible = new Set<SpecTag>();
+        let precedingTime: string | null = null;
         for (const l of lines) {
             const text = l.text.trim();
             if (!text) continue;
+            const stamp = text.match(/^\[?(\d{2}):(\d{2}):(\d{2})/);
+            if (stamp) precedingTime = stamp.slice(1).join(':');
             const tag = matchSpecLine(text);
             debug("chat-line", {text, normalized: normalise(text), tag});
-            if (tag) this.onTag(tag);
+            if (!tag) continue;
+            visible.add(tag);
+            const timestamp = precedingTime;
+            // Consume a standalone timestamp for the following line only.
+            precedingTime = null;
+            const now = Date.now();
+            let at = now;
+            if (timestamp) {
+                const [h, m, sec] = timestamp.split(':').map(Number);
+                const date = new Date(now);
+                date.setHours(h, m, sec, 0);
+                if (date.getTime() > now + 60000) date.setDate(date.getDate() - 1);
+                at = date.getTime();
+            }
+            const key = `${tag}:${timestamp}`;
+            if (timestamp ? this.seen.has(key) : this.untimedVisible.has(tag)) {
+                debug('chat-duplicate', {tag, timestamp}, 5000);
+                continue;
+            }
+            if (timestamp) this.seen.set(key, now);
+            if (this.seen.size > 1000) this.seen.delete(this.seen.keys().next().value);
+            debug('chat-event', {tag, timestamp, at});
+            this.onTag(tag, at);
         }
+        this.untimedVisible = visible;
     }
 }

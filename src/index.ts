@@ -50,7 +50,7 @@ let lastFullScan = 0;
 let lastSeen = 0;          // last time the box was visible
 let shownPhase: number | null = null;  // 0 = box visible but number not recognised
 
-/** Reads the phase number from a capture whose top-left is at the box's text origin (± POS_PAD). */
+/** Reads the phase number from a capture whose top-left is at the box's text origin (Â± POS_PAD). */
 function readPhase(img: a1lib.ImgRef, n: Needles): number {
     for (const { phase, img: needle } of n.phases) {
         if (img.findSubimage(needle).length) return phase;
@@ -151,12 +151,13 @@ function resetFight(dead: boolean) {
  * first spec at/after where we were that has all the tags heard so far, and move past it.
  * That self-corrects if we ever drift (e.g. in P4, bleed + meatball can only be #4).
  */
-function onSpecTag(tag: SpecTag) {
+function onSpecTag(tag: SpecTag, at = Date.now()) {
     debug("attack-tag", {tag, specPhase, specIndex, fightOver});
+    if (tag === "startfight") { resetFight(false); updateSpecPhase(1); lastSeen = Date.now(); shownPhase = 1; setStatus("Phase 1", "watching"); return; }
     if (tag === "death") { resetFight(true); return; }
     if (tag === "newfight") { resetFight(false); return; }
     if (specPhase === null || tag === "persist") { debug("attack-ignored", {reason: specPhase === null ? "no phase" : "persist"}); return; }
-    const now = Date.now();
+    const now = at;
     if (!group || now - group.at > SPEC_GROUP_MS) {
         group = { at: now, startIndex: specIndex, tags: new Set() };
     }
@@ -249,9 +250,8 @@ function tick() {
     if (!window.alt1) return;
     if (!alt1.permissionPixel) { setStatus("Pixel permission needed", ""); return; }
     if (!alt1.rsLinked) { setStatus("RuneScape not found", ""); return; }
-    if (!needles) { setStatus("Loading…", ""); return; }
+    if (!needles) { setStatus("Loadingâ€¦", ""); return; }
 
-    chat.tick();
     const now = Date.now();
     let phase = checkAtLastPos(needles);
     if (phase === null && now - lastFullScan >= FULL_SCAN_MS) {
@@ -271,6 +271,8 @@ function tick() {
     else if (now - lastSeen > BOSS_GONE_MS && (specPhase !== null || fightOver)) {  // boss gone
         specPhase = null; fightOver = false; renderSpecs();
     }
+
+    chat.tick();
 
     if (shownPhase === null) setStatus("No boss phase shown", "watching");
     else if (shownPhase === 0) setStatus("Phase: ?", "watching");
