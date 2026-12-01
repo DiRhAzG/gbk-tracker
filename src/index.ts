@@ -1,4 +1,4 @@
-import { debug, setupDebug } from "./debug";
+import { debug, setupDebug, debugPhaseEvidence } from "./debug";
 import * as a1lib from "alt1";
 import "./index.html";
 import "./appconfig.json";
@@ -50,27 +50,36 @@ let lastFullScan = 0;
 let lastSeen = 0;          // last time the box was visible
 let shownPhase: number | null = null;  // 0 = box visible but number not recognised
 
-/** Reads the phase number from a capture whose top-left is at the box's text origin (Ãƒâ€šÃ‚Â± POS_PAD). */
+let phasePixels: ImageData | null = null;
+let phaseMatch: object | null = null;
+
+/** Reads the phase number from a capture whose top-left is at the box's text origin (ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â± POS_PAD). */
 function readPhase(img: a1lib.ImgRef, n: Needles): number {
     for (const { phase, img: needle } of n.phases) {
-        if (img.findSubimage(needle).length) return phase;
+        const hits = img.findSubimage(needle);
+        if (hits.length) {
+            phaseMatch = {template: `phase${phase}.data.png`, hits, width: needle.width, height: needle.height};
+            return phase;
+        }
     }
     return 0;
 }
 
 /** Checks around the last known position. Returns the phase (0 = unknown), or null if the box isn't there. */
 function checkAtLastPos(n: Needles): number | null {
+    phasePixels = null; phaseMatch = null;
     if (!lastPos) return null;
     const x = Math.max(0, lastPos.x - POS_PAD);
     const y = Math.max(0, lastPos.y - POS_PAD);
     const sample = n.phases[0].img;
     try {
         const img = a1lib.captureHold(x, y, sample.width + POS_PAD * 2, sample.height + POS_PAD * 2);
+        phasePixels = img.toData();
         const hits = img.findSubimage(n.prefix);
         if (!hits.length) return null;
         lastPos = { x: x + hits[0].x, y: y + hits[0].y };
         return readPhase(img, n);
-    } catch { /* region off-screen (e.g. client resized) */ }
+    } catch (e) { debug("phase-capture-error", {position: lastPos, error: String(e)}, 5000); }
     return null;
 }
 
@@ -159,7 +168,7 @@ function onSpecTag(tag: SpecTag, at = Date.now()) {
         return;
     }
     debug("attack-tag", {tag, specPhase, specIndex, fightOver});
-    if (tag === "startfight") { resetFight(false); updateSpecPhase(1); lastSeen = Date.now(); shownPhase = 1; setStatus("Phase 1", "watching"); return; }
+    if (tag === "startfight") { resetFight(false); updateSpecPhase(1, "opening-chat"); lastSeen = Date.now(); shownPhase = 1; setStatus("Phase 1", "watching"); return; }
     if (tag === "death") { resetFight(true); return; }
     if (tag === "newfight") { resetFight(false); return; }
     if (specPhase === null || tag === "persist") { debug("attack-ignored", {reason: specPhase === null ? "no phase" : "persist"}); return; }
@@ -213,22 +222,32 @@ function advanceSpec(by = 1) {
 (document.getElementById("spec-back") as HTMLButtonElement).addEventListener("click", () => advanceSpec(-1));
 
 let phaseCandidate: {phase: number, since: number, count: number} | null = null;
-function updateSpecPhase(phase: number | null) {
+function updateSpecPhase(phase: number | null, source = "screen") {
+    const decision = (outcome: string) => {
+        const evidence = {outcome, source, from: specPhase, detected: phase, fightOver,
+            candidate: phaseCandidate && {...phaseCandidate}, position: source === "screen" ? lastPos && {...lastPos} : null, match: source === "screen" ? phaseMatch : null};
+        debug('phase-decision', evidence);
+        debugPhaseEvidence(evidence, source === "screen" ? phasePixels : null);
+    };
     if (specPhase !== null && isPhase(phase) && phase < specPhase && !fightOver) {
         const now = Date.now();
         if (phaseCandidate?.phase !== phase) phaseCandidate = {phase, since: now, count: 0};
         phaseCandidate.count++;
         if (phaseCandidate.count < 5 || now - phaseCandidate.since < 1500) {
-            debug('phase-pending', phaseCandidate, 1000);
+            decision('pending-backward-confirmation');
             return;
         }
     } else phaseCandidate = null;
     if (phase === 1 || phase === 2 || phase === 3) fightOver = false;
-    if (fightOver || !isPhase(phase) || phase === specPhase) return;
+    if (fightOver || !isPhase(phase) || phase === specPhase) {
+        if (phase !== specPhase) decision('ignored');
+        return;
+    }
+    decision('accepted');
     // Carry the position over only from the phase that directly precedes this one
     // (P1->P2->P3, P4->P5). Anything else - P1, P4, or opening the app mid-fight - starts at #1.
     const carries = specPhase !== null && CARRY_FROM[phase] === specPhase;
-    debug("phase-change", {from: specPhase, to: phase, carries});
+    debug("phase-change", {from: specPhase, to: phase, carries, candidate: phaseCandidate, position: lastPos, match: phaseMatch});
     specPhase = phase;
     specIndex = carries ? specIndex % CYCLES[phase].length : 0;
     group = null;
@@ -270,7 +289,7 @@ function tick() {
     if (!window.alt1) return;
     if (!alt1.permissionPixel) { setStatus("Pixel permission needed", ""); return; }
     if (!alt1.rsLinked) { setStatus("RuneScape not found", ""); return; }
-    if (!needles) { setStatus("LoadingÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦", ""); return; }
+    if (!needles) { setStatus("LoadingÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦", ""); return; }
 
     const now = Date.now();
     let phase = checkAtLastPos(needles);
@@ -290,6 +309,7 @@ function tick() {
     if (phase === null || phase === 0) phaseCandidate = null;
     if (phase !== null && phase !== 0) updateSpecPhase(phase);
     else if (now - lastSeen > BOSS_GONE_MS && (specPhase !== null || fightOver)) {  // boss gone
+        debug("phase-reset", {reason: "phase box absent", absentMs: now - lastSeen, from: specPhase});
         specPhase = null; fightOver = false; renderSpecs();
     }
 
