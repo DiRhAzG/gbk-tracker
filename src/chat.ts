@@ -1,3 +1,4 @@
+import { debug } from "./debug";
 import * as a1lib from "alt1";
 import ChatBoxReader from "alt1/chatbox";
 
@@ -57,16 +58,17 @@ export class SpecChat {
             const now = Date.now();
             if (now - this.lastFindAttempt < FIND_RETRY_MS) return;
             this.lastFindAttempt = now;
-            try { this.reader.find(); } catch { /* not visible yet */ }
+            try { this.reader.find(); debug("chat-find", {position: this.reader.pos}); } catch (e) { debug("chat-find-error", String(e), 5000); }
             return;
         }
         let lines: { text: string }[] | null = null;
-        try { lines = this.reader.read(); } catch { /* chatbox moved/hidden */ }
+        try { lines = this.reader.read(); debug("chat-read", {position: this.reader.pos, count: lines?.length ?? null}, 5000); } catch (e) { debug("chat-read-error", String(e), 5000); }
         if (!lines) return;
         for (const l of lines) {
             const text = l.text.trim();
             if (!text) continue;
             const tag = matchSpecLine(text);
+            debug("chat-line", {text, normalized: normalise(text), tag});
             if (tag) this.onTag(tag);
         }
     }

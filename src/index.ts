@@ -1,3 +1,4 @@
+import { debug, setupDebug } from "./debug";
 import * as a1lib from "alt1";
 import "./index.html";
 import "./appconfig.json";
@@ -151,9 +152,10 @@ function resetFight(dead: boolean) {
  * That self-corrects if we ever drift (e.g. in P4, bleed + meatball can only be #4).
  */
 function onSpecTag(tag: SpecTag) {
+    debug("attack-tag", {tag, specPhase, specIndex, fightOver});
     if (tag === "death") { resetFight(true); return; }
     if (tag === "newfight") { resetFight(false); return; }
-    if (specPhase === null || tag === "persist") return;
+    if (specPhase === null || tag === "persist") { debug("attack-ignored", {reason: specPhase === null ? "no phase" : "persist"}); return; }
     const now = Date.now();
     if (!group || now - group.at > SPEC_GROUP_MS) {
         group = { at: now, startIndex: specIndex, tags: new Set() };
@@ -167,9 +169,11 @@ function onSpecTag(tag: SpecTag) {
         const k = (group.startIndex + step) % cycle.length;
         if (heard.every(t => cycle[k].tags.indexOf(t) !== -1)) {
             specIndex = (k + 1) % cycle.length;
+            debug("attack-advanced", {heard, matchedIndex: k, specIndex});
             break;
         }
     }
+    debug("attack-result", {heard, specPhase, specIndex});
     renderSpecs(true);  // chat comes a little before the spec lands, so show it after a delay
 }
 
@@ -205,6 +209,7 @@ function updateSpecPhase(phase: number | null) {
     // Carry the position over only from the phase that directly precedes this one
     // (P1->P2->P3, P4->P5). Anything else - P1, P4, or opening the app mid-fight - starts at #1.
     const carries = specPhase !== null && CARRY_FROM[phase] === specPhase;
+    debug("phase-change", {from: specPhase, to: phase, carries});
     specPhase = phase;
     specIndex = carries ? specIndex % CYCLES[phase].length : 0;
     group = null;
@@ -240,6 +245,7 @@ function drawSpecs() {
 }
 
 function tick() {
+    debug("poll", {pixel: window.alt1?.permissionPixel, linked: window.alt1?.rsLinked, imagesReady: !!needles, specPhase, specIndex}, 5000);
     if (!window.alt1) return;
     if (!alt1.permissionPixel) { setStatus("Pixel permission needed", ""); return; }
     if (!alt1.rsLinked) { setStatus("RuneScape not found", ""); return; }
@@ -253,6 +259,7 @@ function tick() {
         if (scanFullScreen(needles)) phase = checkAtLastPos(needles);
     }
 
+    debug("phase-observation", {phase, lastPos, absentMs: now - lastSeen}, 5000);
     if (phase !== null) {
         lastSeen = now;
         shownPhase = phase;
@@ -269,6 +276,8 @@ function tick() {
     else if (shownPhase === 0) setStatus("Phase: ?", "watching");
     else setStatus(`Phase ${shownPhase}`, "watching");
 }
+
+setupDebug(() => ({specPhase, specIndex, fightOver, shownPhase, lastPos, group: group && {...group, tags: Array.from(group.tags)}}));
 
 if (window.alt1) {
     alt1.identifyAppUrl("./appconfig.json");

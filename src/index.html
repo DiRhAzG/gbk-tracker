@@ -67,6 +67,13 @@
 		</div>
 	</div>
 	<div id="errors" style="margin:6px 8px;color:#ff7777;font:10px/1.4 monospace;white-space:pre-wrap;word-break:break-all"></div>
+    <details style="margin:8px">
+        <summary>Debug</summary>
+        <p>Records OCR chat text locally, including player messages. Review before sharing. Keeps the latest 500 events.</p>
+        <div class="row"><button id="debug-copy">Copy debug report</button><button id="debug-clear">Clear log</button></div>
+        <p id="debug-status" role="status">Reproduce the issue, then copy the report.</p>
+        <textarea id="debug-output" hidden readonly aria-label="Debug report" style="width:100%;height:140px"></textarea>
+    </details>
 	<script>
 		// Surface any script error in the app window (Alt1 has no easy devtools).
 		(function () {
