@@ -1,5 +1,7 @@
 # Ghrazi Spec Tracker
 
+This app is based on bmlrs' Ghrazi Spec Tracker. Credit to bmlrs for the original app.
+
 An [Alt1](https://runeapps.org/alt1) app for the Ghrazi Blood Knights fight. It shows:
 
 - **The current boss phase** (1–5), read from the phase box under the boss health bar.
