@@ -50,7 +50,7 @@ let lastFullScan = 0;
 let lastSeen = 0;          // last time the box was visible
 let shownPhase: number | null = null;  // 0 = box visible but number not recognised
 
-/** Reads the phase number from a capture whose top-left is at the box's text origin (Ã‚Â± POS_PAD). */
+/** Reads the phase number from a capture whose top-left is at the box's text origin (Ãƒâ€šÃ‚Â± POS_PAD). */
 function readPhase(img: a1lib.ImgRef, n: Needles): number {
     for (const { phase, img: needle } of n.phases) {
         if (img.findSubimage(needle).length) return phase;
@@ -186,6 +186,7 @@ function onSpecTag(tag: SpecTag, at = Date.now()) {
 }
 
 const chat = new SpecChat(onSpecTag);
+document.getElementById('debug-capture')!.addEventListener('click', () => chat.saveCapture());
 
 // Hook for offline tests / devtools: feed fake phases and chat lines.
 (window as any).specDebug = {
@@ -211,7 +212,17 @@ function advanceSpec(by = 1) {
 (document.getElementById("spec-adv") as HTMLButtonElement).addEventListener("click", () => advanceSpec(1));
 (document.getElementById("spec-back") as HTMLButtonElement).addEventListener("click", () => advanceSpec(-1));
 
+let phaseCandidate: {phase: number, since: number, count: number} | null = null;
 function updateSpecPhase(phase: number | null) {
+    if (specPhase !== null && isPhase(phase) && phase < specPhase && !fightOver) {
+        const now = Date.now();
+        if (phaseCandidate?.phase !== phase) phaseCandidate = {phase, since: now, count: 0};
+        phaseCandidate.count++;
+        if (phaseCandidate.count < 5 || now - phaseCandidate.since < 1500) {
+            debug('phase-pending', phaseCandidate, 1000);
+            return;
+        }
+    } else phaseCandidate = null;
     if (phase === 1 || phase === 2 || phase === 3) fightOver = false;
     if (fightOver || !isPhase(phase) || phase === specPhase) return;
     // Carry the position over only from the phase that directly precedes this one
@@ -259,7 +270,7 @@ function tick() {
     if (!window.alt1) return;
     if (!alt1.permissionPixel) { setStatus("Pixel permission needed", ""); return; }
     if (!alt1.rsLinked) { setStatus("RuneScape not found", ""); return; }
-    if (!needles) { setStatus("LoadingÃ¢â‚¬Â¦", ""); return; }
+    if (!needles) { setStatus("LoadingÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦", ""); return; }
 
     const now = Date.now();
     let phase = checkAtLastPos(needles);
@@ -276,6 +287,7 @@ function tick() {
         shownPhase = null;
     }
 
+    if (phase === null || phase === 0) phaseCandidate = null;
     if (phase !== null && phase !== 0) updateSpecPhase(phase);
     else if (now - lastSeen > BOSS_GONE_MS && (specPhase !== null || fightOver)) {  // boss gone
         specPhase = null; fightOver = false; renderSpecs();

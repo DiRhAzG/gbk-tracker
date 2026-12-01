@@ -1,5 +1,6 @@
 import { debug } from "./debug";
 import * as a1lib from "alt1";
+import * as OCR from "alt1/ocr";
 import ChatBoxReader from "alt1/chatbox";
 
 /** Things the boss says in chat. Tiles has no line (it always comes with bleed). */
@@ -40,6 +41,16 @@ const FIND_RETRY_MS = 2000;
 export class SpecChat {
     private reader = new ChatBoxReader();
     private lastFindAttempt = 0;
+    saveCapture() {
+        const buffer = this.reader.lastReadBuffer;
+        if (!buffer) return;
+        const data = buffer.toData();
+        const canvas = document.createElement('canvas');
+        canvas.width = data.width; canvas.height = data.height;
+        canvas.getContext('2d')!.putImageData(data, 0, 0);
+        const link = document.createElement('a');
+        link.download = 'gbk-chat-capture.png'; link.href = canvas.toDataURL(); link.click();
+    }
     private failures = 0;
     private lastRecognized: {tag: SpecTag, at: number} | null = null;
     health() { return {found: !!this.reader.pos, failures: this.failures, lastRecognized: this.lastRecognized}; }
@@ -70,20 +81,37 @@ export class SpecChat {
             try { this.reader.find(); debug("chat-find", {position: this.reader.pos}); } catch (e) { debug("chat-find-error", String(e), 5000); }
             return;
         }
-        let lines: { text: string }[] | null = null;
+        let lines: { text: string, basey?: number }[] | null = null;
         try { lines = this.reader.read(); this.failures = 0; debug("chat-read", {position: this.reader.pos, count: lines?.length ?? null}, 5000); } catch (e) {
             debug("chat-read-error", String(e), 5000);
             if (++this.failures >= 3) { this.reader.pos = null; debug('chat-reacquire'); }
         }
         const status = document.getElementById('chat-health');
-        if (status) status.textContent = !this.reader.pos ? 'Searching for chat…' : this.lastRecognized
-            ? `Chat found · last: ${this.lastRecognized.tag} (${Math.max(0, Math.floor((Date.now() - this.lastRecognized.at) / 1000))}s ago)`
-            : 'Chat found · waiting for readable attack text';
+        if (status) status.textContent = !this.reader.pos ? 'Searching for chatâ€¦' : this.lastRecognized
+            ? `Chat found Â· last: ${this.lastRecognized.tag} (${Math.max(0, Math.floor((Date.now() - this.lastRecognized.at) / 1000))}s ago)`
+            : 'Chat found Â· waiting for readable attack text';
         if (!lines) return;
         const visible = new Set<SpecTag>();
         let precedingTime: string | null = null;
         for (const l of lines) {
-            const text = l.text.trim();
+            let text = l.text.trim();
+            // A bad read of the colored boss name can stop the normal reader before
+            // reaching the message. Independently scan the green message body.
+            const buffer = this.reader.lastReadBuffer;
+            const font = this.reader.font;
+            if (!matchSpecLine(text) && buffer && font && l.basey !== undefined) {
+                const data = buffer.toData();
+                const y = l.basey - buffer.y;
+                for (let x = 0; x < data.width && y >= 0 && y < data.height; x += 24) {
+                    const found = OCR.findReadLine(data, font.def, [[153,255,153], [159,255,159]], x, y, Math.min(24, data.width-x), 1);
+                    if (matchSpecLine(found.text)) {
+                        const stamp = text.match(/^\[?\d{2}:\d{2}:\d{2}/)?.[0] || '';
+                        debug('chat-body-recovered', {original: text, recovered: found.text});
+                        text = `${stamp} ${found.text}`;
+                        break;
+                    }
+                }
+            }
             if (!text) continue;
             const stamp = text.match(/^\[?(\d{2}):(\d{2}):(\d{2})/);
             if (stamp) precedingTime = stamp.slice(1).join(':');
