@@ -73,3 +73,30 @@ npm run build    # outputs to dist/
 For local testing, add `dist/appconfig.json` in Alt1 (not the one in `src/`).
 
 Every push to `main` builds the app and deploys it to GitHub Pages through `.github/workflows/pages.yml`.
+
+## Font training
+
+Open **Font training** in the app. Capture the chatbox or load an unscaled PNG.
+For best training samples, use a solid black chat background and a consistent font size.
+Click a solid text pixel to sample its color. Drag to select each character and label it,
+then choose **Save glyph**. Keep every crop the same height and vertical alignment;
+include the character's normal advance width. Train uppercase, lowercase, digits, and
+punctuation used in boss names, messages, and timestamps. Missing glyphs cannot be read.
+
+Set the baseline relative to the crop top, line height, reader baseline offset, and space
+width. Build the profile, select a complete text line with the same top alignment, and
+choose **Test crop**. Use the profile only after the preview reads correctly.
+Profiles persist on this device across deployments at the same origin. Export JSON as a backup.
+Training crops themselves are temporary until a profile is built.
+
+To distribute a verified exported profile to everyone:
+
+```text
+node scripts/bundle-font-profile.cjs path/to/gbk-font-profile.json
+npm run build
+```
+
+Commit the generated `src/bundled-font-data.ts` and deploy. Fresh users automatically
+use the first bundled profile; a user's saved selection takes priority. Additional
+profiles can be selected in Font training. This trains known glyphs; it is not a general
+OCR engine and does not automatically learn arbitrary future fonts.

@@ -1,3 +1,4 @@
+import { setupFontTraining } from "./font-training";
 import { debug, setupDebug, debugPhaseEvidence } from "./debug";
 import * as a1lib from "alt1";
 import "./index.html";
@@ -195,6 +196,7 @@ function onSpecTag(tag: SpecTag, at = Date.now()) {
 }
 
 const chat = new SpecChat(onSpecTag);
+setupFontTraining(() => chat.captureForTraining(), p => chat.useFont(p));
 document.getElementById('debug-capture')!.addEventListener('click', () => chat.saveCapture());
 
 // Hook for offline tests / devtools: feed fake phases and chat lines.

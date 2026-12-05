@@ -1,3 +1,4 @@
+import { FontProfile } from "./font-profiles";
 import { debug } from "./debug";
 import * as a1lib from "alt1";
 import * as OCR from "alt1/ocr";
@@ -41,6 +42,15 @@ const FIND_RETRY_MS = 2000;
 export class SpecChat {
     private reader = new ChatBoxReader();
     private lastFindAttempt = 0;
+    captureForTraining() { return this.reader.lastReadBuffer?.toData() || null; }
+    useFont(profile: FontProfile | null) {
+        this.reader.font = profile ? {name: profile.name, lineheight: profile.lineheight, dy: profile.dy, badgey: -9, def: profile.font} : null;
+        if (profile) {
+            const color = a1lib.mixColor(...profile.color);
+            if (!this.reader.readargs.colors.includes(color)) this.reader.readargs.colors.push(color);
+        }
+        debug('font-profile', {id: profile?.id || 'default'});
+    }
     saveCapture() {
         const buffer = this.reader.lastReadBuffer;
         if (!buffer) return;
