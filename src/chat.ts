@@ -42,7 +42,45 @@ const FIND_RETRY_MS = 2000;
 export class SpecChat {
     private reader = new ChatBoxReader();
     private lastFindAttempt = 0;
-    captureForTraining() { return this.reader.lastReadBuffer?.toData() || null; }
+    private manualArea: {x:number,y:number,width:number,height:number,bottom:number} | null = null;
+    private anchors: {left:ImageData,right:ImageData,bottom:number} | null = null;
+    setChatArea(area: {x:number,y:number,width:number,height:number,bottom:number} | null) {
+        if (!area) {
+            localStorage.removeItem('gbk.chatAnchors.v1'); this.anchors=null; this.manualArea=null; this.reader.pos=null; return;
+        }
+        if (!Object.values(area).every(Number.isInteger) || area.width<48 || area.height<48 || area.bottom<0 || area.bottom>=area.height) throw Error('Select a chat frame at least 48 pixels wide and tall.');
+        const size=24;
+        const left=a1lib.captureHold(area.x,area.y,size,size).toData();
+        const right=a1lib.captureHold(area.x+area.width-size,area.y+area.height-size,size,size).toData();
+        const pack=(d:ImageData)=>({width:d.width,height:d.height,data:Array.from(d.data)});
+        localStorage.setItem('gbk.chatAnchors.v1',JSON.stringify({left:pack(left),right:pack(right),bottom:area.bottom}));
+        this.anchors={left,right,bottom:area.bottom};this.manualArea=area;this.restoreChatArea();
+        debug('chat-anchors-saved',{size,bottom:area.bottom});
+    }
+    private locateAnchors() {
+        if(!this.anchors)return;
+        const img=a1lib.captureHoldFullRs();
+        const left=img.findSubimage(this.anchors.left),right=img.findSubimage(this.anchors.right);
+        const pairs=left.flatMap(l=>right.filter(r=>r.x>l.x&&r.y>l.y).map(r=>({l,r})));
+        if(pairs.length!==1){this.reader.pos=null;this.manualArea=null;debug('chat-anchor-search',{left:left.length,right:right.length,pairs:pairs.length},5000);return;}
+        const {l,r}=pairs[0];
+        this.manualArea={x:img.x+l.x,y:img.y+l.y,width:r.x-l.x+24,height:r.y-l.y+24,bottom:this.anchors.bottom};
+        this.restoreChatArea();
+    }
+    private restoreChatArea() {
+        const a = this.manualArea;
+        if (!a) return;
+        const box = {rect: new a1lib.Rect(a.x,a.y,a.width,a.height),timestamp:true,type:'main' as const,leftfound:true,
+            topright:{x:a.x+a.width,y:a.y,type:'full' as const},botleft:{x:a.x,y:a.y+a.height,type:'main' as const},line0x:0,line0y:a.height-a.bottom};
+        this.reader.pos = {mainbox:box,boxes:[box]};
+    }
+    captureForTraining() {
+        if (this.manualArea) {
+            const a=this.manualArea;
+            return a1lib.captureHold(a.x,a.y,a.width,a.height).toData();
+        }
+        return this.reader.lastReadBuffer?.toData() || null;
+    }
     useFont(profile: FontProfile | null) {
         this.reader.font = profile ? {name: profile.name, lineheight: profile.lineheight, dy: profile.dy, badgey: -9, def: profile.font} : null;
         if (profile) {
@@ -63,10 +101,19 @@ export class SpecChat {
     }
     private failures = 0;
     private lastRecognized: {tag: SpecTag, at: number} | null = null;
-    health() { return {found: !!this.reader.pos, failures: this.failures, lastRecognized: this.lastRecognized}; }
+    health() { return {found: !!this.reader.pos, manualArea: this.manualArea, failures: this.failures, lastRecognized: this.lastRecognized}; }
     private seen = new Map<string, number>();
     private untimedVisible = new Set<SpecTag>();
     constructor(private onTag: (tag: SpecTag, at?: number) => void) {
+        try {
+            localStorage.removeItem('gbk.chatArea.v1');
+            const saved=JSON.parse(localStorage.getItem('gbk.chatAnchors.v1') || 'null');
+            if(saved){
+                const unpack=(d:any)=>{if(d.width!==24||d.height!==24||!Array.isArray(d.data)||d.data.length!==2304)throw Error('Invalid anchors');return new ImageData(new Uint8ClampedArray(d.data),24,24);};
+                if(!Number.isInteger(saved.bottom)||saved.bottom<0||saved.bottom>2160)throw Error('Invalid anchor offset');
+                this.anchors={left:unpack(saved.left),right:unpack(saved.right),bottom:saved.bottom};
+            }
+        } catch(e) { debug('chat-area-load-error',String(e)); }
         this.reader.diffRead = false; // Read full frames; deduplicate recognized events ourselves.
         this.reader.diffReadUseTimestamps = true;
         // Only the colours we need (fewer colours = more accurate OCR), measured in-game.
@@ -84,6 +131,11 @@ export class SpecChat {
 
     /** Call regularly. Finds the chatbox if needed, then reads new lines. */
     tick() {
+        if(this.anchors) {
+            try {this.locateAnchors();} catch(e){this.reader.pos=null;debug('chat-anchor-error',String(e),5000);}
+            if(!this.reader.pos)return;
+        }
+        if (!this.reader.pos && this.manualArea) this.restoreChatArea();
         if (!this.reader.pos) {
             const now = Date.now();
             if (now - this.lastFindAttempt < FIND_RETRY_MS) return;
