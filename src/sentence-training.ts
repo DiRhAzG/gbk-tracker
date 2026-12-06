@@ -13,13 +13,14 @@ export function splitSentence(image: ImageData, text: string, color: number[], t
   const chars=Array.from(line).filter(c=>! /\s/.test(c));
   if(!chars.length)throw Error('Remove empty text lines.');
   const y=row*lineheight;
+  const density = new Array(image.width).fill(0);
   const ink=Array.from({length:image.width},(_,x)=>{
    for(let dy=0;dy<height;dy++){
     const i=((y+dy)*image.width+x)*4;
     const scale=(image.data[i]*color[0]+image.data[i+1]*color[1]+image.data[i+2]*color[2])/(color.reduce((a,b)=>a+b*b,0)||1);
     const distance=Math.max(...color.map((v,c)=>Math.abs(image.data[i+c]-v*Math.min(1,scale))));
-    if(image.data[i+3]>0 && scale>=threshold && distance<45)return true;
-   }return false;
+    if(image.data[i+3]>0 && scale>=threshold && distance<45)density[x]++;
+   }return density[x]>0;
   });
   let ranges:number[][]=[];
   if(edits.length){
@@ -54,7 +55,7 @@ export function splitSentence(image: ImageData, text: string, color: number[], t
        const hasInk=ink.slice(start,end).some(Boolean);
        const space=/\s/.test(tokens[t]);
        if(!space&&!hasInk)continue;
-       const cut=end<last&&ink[end-1]&&ink[end]?2:0;
+       const cut=end<last ? Math.min(density[end-1],density[end])*2 : 0;
        const score=state.score+((end-start-expected)/Math.max(expected,1))**2+cut+(space&&hasInk?4:0);
        if(score<(next.get(end)?.score??Infinity))next.set(end,{score,cuts:[...state.cuts,end]});
       }
@@ -67,7 +68,7 @@ export function splitSentence(image: ImageData, text: string, color: number[], t
     tokens.forEach((c,i)=>{if(!/\s/.test(c))ranges.push([best.cuts[i],best.cuts[i+1]]);});
    }
   }
-  ranges.forEach(([x,end],i)=>{if(!ink.slice(x,end).some(Boolean))throw Error('A character selection contains no text pixels.');result.push({char:chars[i],x,y,width:end-x,height});});
+  ranges.forEach(([x,end],i)=>{if(!edits.length){while(x<end-1&&!ink[x])x++;while(end>x+1&&!ink[end-1])end--;}if(!ink.slice(x,end).some(Boolean))throw Error('A character selection contains no text pixels.');result.push({char:chars[i],x,y,width:end-x,height});});
  });
  return result;
 }

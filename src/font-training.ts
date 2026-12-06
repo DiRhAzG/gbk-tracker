@@ -6,11 +6,14 @@ export function setupFontTraining(capture: () => ImageData | null, apply: (p: Fo
  root.innerHTML = `<summary>Font training</summary>
  <p>Capture chat or load a PNG. Drag around a sentence or text area, then type exactly what it says below. Use a new line for each image line. Use characters from the same font size and keep the same top/bottom alignment. Samples stay on this device.</p>
  <button id="ft-capture">Capture chat</button><label>Load PNG <input id="ft-image" type="file" accept="image/png"></label>
- <canvas id="ft-canvas" style="max-width:100%;background:#000;touch-action:none"></canvas>
+ <label>Image zoom <select id="ft-zoom"><option value="1">1x</option><option value="2">2x</option><option value="3">3x</option><option value="4" selected>4x</option><option value="6">6x</option><option value="8">8x</option></select></label>
+ <label><input id="ft-grid" type="checkbox" checked> Pixel grid</label>
+ <div style="overflow:auto;max-height:420px"><canvas id="ft-canvas" style="max-width:none;background:#000;touch-action:none"></canvas></div>
  <p id="ft-selection">Drag to select a glyph. Click a text pixel to sample its color.</p>
  <label>Selected text <textarea id="ft-text" rows="3" style="width:100%" placeholder="Type the selected text exactly, including punctuation"></textarea></label>
  <label>Character boundaries (optional, one row per line)<textarea id="ft-boundaries" rows="2" style="width:100%" placeholder="0:7, 8:14, 15:22 (one pair per non-space character)"></textarea></label>
  <button id="ft-split" type="button">Preview sentence splits</button><button id="ft-save-sentence" type="button">Save sentence glyphs</button><p id="ft-preview-status" role="status" aria-live="polite"></p><div style="overflow:auto;max-height:260px"><canvas id="ft-preview" hidden style="image-rendering:pixelated;max-width:none"></canvas></div><p id="ft-splits"></p>
+ <p>Drag a cyan edge in the enlarged preview to correct a split. Corrections update the boundary fields and are used when saving.</p>
  <label>Character <input id="ft-char" maxlength="1" size="2"></label><button id="ft-add">Save glyph</button><button id="ft-reset">Clear training</button>
  <p id="ft-glyphs"></p><label>Text color <input id="ft-color" type="color" value="#99ff99"></label>
  <label>Ink threshold <input id="ft-threshold" type="number" min="0.1" max="1" step="0.05" value="0.5"></label>
@@ -42,15 +45,54 @@ export function setupFontTraining(capture: () => ImageData | null, apply: (p: Fo
    if(nearby){nearby.textContent=message;nearby.style.color='#ffaaaa';}
   });
  });
- const draw=()=>{if(!source)return;ctx.putImageData(source,0,0);if(selection){ctx.strokeStyle='#ff9900';ctx.strokeRect(selection.x+.5,selection.y+.5,selection.w,selection.h);}};
- const load=(data:ImageData)=>{source=data;canvas.width=data.width;canvas.height=data.height;selection=null;draw();status('Image loaded. Select a sentence or character.');};
+ const zoomValue=()=>Number(get<HTMLSelectElement>('zoom').value);
+ const originalCanvas=()=>{const c=document.createElement('canvas');c.width=source!.width;c.height=source!.height;c.getContext('2d')!.putImageData(source!,0,0);return c;};
+ const draw=()=>{
+  if(!source)return;
+  const z=zoomValue();canvas.width=source.width*z;canvas.height=source.height*z;
+  ctx.imageSmoothingEnabled=false;ctx.drawImage(originalCanvas(),0,0,canvas.width,canvas.height);
+  if(input('grid').checked&&z>=3){ctx.strokeStyle='rgba(180,180,180,.3)';ctx.lineWidth=1;ctx.beginPath();for(let x=0;x<=source.width;x++){ctx.moveTo(x*z+.5,0);ctx.lineTo(x*z+.5,canvas.height);}for(let y=0;y<=source.height;y++){ctx.moveTo(0,y*z+.5);ctx.lineTo(canvas.width,y*z+.5);}ctx.stroke();}
+  if(selection){ctx.strokeStyle='#ff9900';ctx.lineWidth=2;ctx.strokeRect(selection.x*z,selection.y*z,selection.w*z,selection.h*z);}
+ };
+ get('zoom').addEventListener('change',draw);input('grid').addEventListener('change',draw);
+ const load=(data:ImageData)=>{get<HTMLTextAreaElement>('boundaries').value='';get<HTMLCanvasElement>('preview').hidden=true;source=data;canvas.width=data.width;canvas.height=data.height;selection=null;draw();status('Image loaded. Select a sentence or character.');};
  action('capture',()=>{const data=capture();if(!data)throw Error('No chat capture available yet. Load a PNG instead.');load(data);});
- input('image').addEventListener('change',async()=>{try{const f=input('image').files?.[0];if(!f)return;if(f.size>5e6)throw Error('PNG must be under 5 MB.');const url=URL.createObjectURL(f);try{const img=new Image();img.src=url;await img.decode();if(img.width>4096||img.height>4096)throw Error('Image too large.');canvas.width=img.width;canvas.height=img.height;ctx.drawImage(img,0,0);load(ctx.getImageData(0,0,img.width,img.height));}finally{URL.revokeObjectURL(url);}}catch(e){status(String(e));}});
+ input('image').addEventListener('change',async()=>{try{const f=input('image').files?.[0];if(!f)return;if(f.size>5e6)throw Error('PNG must be under 5 MB.');const url=URL.createObjectURL(f);try{const img=new Image();img.src=url;await img.decode();if(img.width>4096||img.height>4096)throw Error('Image too large.');const temp=document.createElement("canvas");temp.width=img.width;temp.height=img.height;const tc=temp.getContext("2d")!;tc.drawImage(img,0,0);load(tc.getImageData(0,0,img.width,img.height));}finally{URL.revokeObjectURL(url);}}catch(e){status(String(e));}});
  let start:{x:number,y:number}|null=null;
- const point=(e:PointerEvent)=>{const r=canvas.getBoundingClientRect();return{x:Math.max(0,Math.min(canvas.width-1,Math.floor((e.clientX-r.left)*canvas.width/r.width))),y:Math.max(0,Math.min(canvas.height-1,Math.floor((e.clientY-r.top)*canvas.height/r.height)))};};
- canvas.onpointerdown=e=>{start=point(e);canvas.setPointerCapture(e.pointerId);};
- canvas.onpointerup=e=>{if(!start||!source)return;const end=point(e);if(end.x===start.x&&end.y===start.y){const i=(end.y*source.width+end.x)*4;input('color').value='#'+Array.from(source.data.slice(i,i+3)).map(n=>n.toString(16).padStart(2,'0')).join('');}else{selection={x:Math.min(start.x,end.x),y:Math.min(start.y,end.y),w:Math.abs(end.x-start.x)+1,h:Math.abs(end.y-start.y)+1};get('selection').textContent=JSON.stringify(selection);draw();}start=null;};
- const crop=()=>{if(!source||!selection)throw Error('Select a crop first.');ctx.putImageData(source,0,0);const d=ctx.getImageData(selection.x,selection.y,selection.w,selection.h);draw();return d;};
+ const point=(e:PointerEvent)=>{const r=canvas.getBoundingClientRect();return{x:Math.max(0,Math.min((source?.width||1)-1,Math.floor((e.clientX-r.left)*(source?.width||1)/r.width))),y:Math.max(0,Math.min((source?.height||1)-1,Math.floor((e.clientY-r.top)*(source?.height||1)/r.height)))};};
+ canvas.onpointerdown=e=>{if(!source)return;start=point(e);canvas.setPointerCapture(e.pointerId);};
+ canvas.onpointercancel=()=>{start=null;};
+ canvas.onpointerup=e=>{if(!start||!source)return;const end=point(e);if(end.x===start.x&&end.y===start.y){const i=(end.y*source.width+end.x)*4;input('color').value='#'+Array.from(source.data.slice(i,i+3)).map(n=>n.toString(16).padStart(2,'0')).join('');}else{selection={x:Math.min(start.x,end.x),y:Math.min(start.y,end.y),w:Math.abs(end.x-start.x)+1,h:Math.abs(end.y-start.y)+1};get('selection').textContent=JSON.stringify(selection);get<HTMLTextAreaElement>('boundaries').value='';get<HTMLCanvasElement>('preview').hidden=true;draw();}start=null;};
+ const crop=()=>{if(!source||!selection)throw Error('Select a crop first.');const d=originalCanvas().getContext("2d")!.getImageData(selection.x,selection.y,selection.w,selection.h);draw();return d;};
+ let previewSlices: ReturnType<typeof splitSentence> = [];
+ let previewData: ImageData | null = null;
+ const repaintPreview=()=>{
+  if(!previewData)return;
+  const p=get<HTMLCanvasElement>('preview'),pc=p.getContext('2d')!;
+  const temp=document.createElement('canvas');temp.width=previewData.width;temp.height=previewData.height;temp.getContext('2d')!.putImageData(previewData,0,0);
+  pc.imageSmoothingEnabled=false;pc.clearRect(0,0,p.width,p.height);pc.drawImage(temp,0,0,p.width,p.height);pc.strokeStyle='#00ffff';
+  for(const g of previewSlices)pc.strokeRect(g.x*3+.5,g.y*3+.5,g.width*3,g.height*3);
+ };
+ const previewCanvas=get<HTMLCanvasElement>('preview');
+ let edge: {index:number,right:boolean}|null=null;
+ previewCanvas.onpointerdown=e=>{
+  edge=null;
+  const r=previewCanvas.getBoundingClientRect(),x=(e.clientX-r.left)*previewCanvas.width/r.width/3,y=(e.clientY-r.top)*previewCanvas.height/r.height/3;
+  let distance=3;
+  previewSlices.forEach((g,index)=>{if(y<g.y||y>g.y+g.height)return;for(const right of [false,true]){const d=Math.abs(x-(g.x+(right?g.width:0)));if(d<distance){distance=d;edge={index,right};}}});
+  if(edge)previewCanvas.setPointerCapture(e.pointerId);
+ };
+ previewCanvas.onpointermove=e=>{
+  if(!edge||!previewData)return;
+  const r=previewCanvas.getBoundingClientRect(),x=Math.round((e.clientX-r.left)*previewCanvas.width/r.width/3),g=previewSlices[edge.index];
+  const previous=previewSlices[edge.index-1],next=previewSlices[edge.index+1];
+  if(edge.right)g.width=Math.max(1,Math.min(next?.y===g.y?next.x:previewData.width,x)-g.x);
+  else{const end=g.x+g.width;g.x=Math.max(previous?.y===g.y?previous.x+previous.width:0,Math.min(end-1,x));g.width=end-g.x;}
+  const rows=new Map<number,string[]>();for(const s of previewSlices){if(!rows.has(s.y))rows.set(s.y,[]);rows.get(s.y)!.push(`${s.x}:${s.x+s.width}`);}
+  get<HTMLTextAreaElement>('boundaries').value=Array.from(rows.values()).map(r=>r.join(', ')).join('\n');
+  get('splits').textContent=previewSlices.map(g=>`${g.char}: ${g.x}:${g.x+g.width}`).join(' | ');repaintPreview();
+ };
+ previewCanvas.onpointerup=()=>{edge=null;};previewCanvas.onpointercancel=()=>{edge=null;};
  const sentence = () => {
   const data=crop(),text=get<HTMLTextAreaElement>('text').value;
   const color=input('color').value.match(/\w\w/g)!.map(h=>parseInt(h,16));
@@ -61,7 +103,7 @@ export function setupFontTraining(capture: () => ImageData | null, apply: (p: Fo
   get<HTMLCanvasElement>('preview').hidden=true;
   get('splits').textContent='';
   get('preview-status').style.color='';
-  const {data,slices}=sentence();draw();
+  const {data,slices}=sentence();previewData=data;previewSlices=slices;draw();
   const preview=get<HTMLCanvasElement>('preview');
   const zoom=3;
   preview.width=data.width*zoom;preview.height=data.height*zoom;
@@ -72,7 +114,7 @@ export function setupFontTraining(capture: () => ImageData | null, apply: (p: Fo
   for(const g of slices)pc.strokeRect(g.x*zoom+.5,g.y*zoom+.5,g.width*zoom,g.height*zoom);
   preview.hidden=false;
   ctx.strokeStyle='#00ffff';
-  for(const g of slices)ctx.strokeRect(selection!.x+g.x+.5,selection!.y+g.y+.5,g.width,g.height);
+  for(const g of slices)ctx.strokeRect((selection!.x+g.x)*zoomValue(),(selection!.y+g.y)*zoomValue(),g.width*zoomValue(),g.height*zoomValue());
   get('splits').textContent=slices.map(g=>`${g.char}: ${g.x}:${g.x+g.width}`).join(' | ');
   status(`Preview ready: ${slices.length} characters. Review the enlarged cyan boxes below, then save sentence glyphs.`);
  });
