@@ -78,8 +78,11 @@ Every push to `main` builds the app and deploys it to GitHub Pages through `.git
 
 Open **Font training** in the app. Capture the chatbox or load an unscaled PNG.
 For best training samples, use a solid black chat background and a consistent font size.
-Click a solid text pixel to sample its color. Drag to select each character and label it,
-then choose **Save glyph**. Keep every crop the same height and vertical alignment;
+Click a solid text pixel to sample its color. Select a sentence or multiline area, type
+the exact text with matching line breaks, and choose **Preview sentence splits**. Review
+the cyan character boxes, then choose **Save sentence glyphs**. If automatic splits do
+not match, adjust the color/threshold or supply character boundaries as xStart:xEnd
+pairs, one comma-separated row per text line. Single-character training remains available. Keep every crop the same height and vertical alignment;
 include the character's normal advance width. Train uppercase, lowercase, digits, and
 punctuation used in boss names, messages, and timestamps. Missing glyphs cannot be read.
 
