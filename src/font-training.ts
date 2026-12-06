@@ -10,7 +10,7 @@ export function setupFontTraining(capture: () => ImageData | null, apply: (p: Fo
  <p id="ft-selection">Drag to select a glyph. Click a text pixel to sample its color.</p>
  <label>Selected text <textarea id="ft-text" rows="3" style="width:100%" placeholder="Type the selected text exactly, including punctuation"></textarea></label>
  <label>Character boundaries (optional, one row per line)<textarea id="ft-boundaries" rows="2" style="width:100%" placeholder="0:7, 8:14, 15:22 (one pair per non-space character)"></textarea></label>
- <button id="ft-split">Preview sentence splits</button><button id="ft-save-sentence">Save sentence glyphs</button><p id="ft-splits"></p>
+ <button id="ft-split" type="button">Preview sentence splits</button><button id="ft-save-sentence" type="button">Save sentence glyphs</button><p id="ft-preview-status" role="status" aria-live="polite"></p><div style="overflow:auto;max-height:260px"><canvas id="ft-preview" hidden style="image-rendering:pixelated;max-width:none"></canvas></div><p id="ft-splits"></p>
  <label>Character <input id="ft-char" maxlength="1" size="2"></label><button id="ft-add">Save glyph</button><button id="ft-reset">Clear training</button>
  <p id="ft-glyphs"></p><label>Text color <input id="ft-color" type="color" value="#99ff99"></label>
  <label>Ink threshold <input id="ft-threshold" type="number" min="0.1" max="1" step="0.05" value="0.5"></label>
@@ -34,7 +34,14 @@ export function setupFontTraining(capture: () => ImageData | null, apply: (p: Fo
  const glyphs = new Map<string,ImageData>();
  const refresh = () => { const select=get<HTMLSelectElement>('profiles'); select.replaceChildren(); for(const p of profiles()) {const o=document.createElement('option');o.value=p.id;o.textContent=p.name;select.append(o);} };
  const selected = () => {const p=profiles().find(p=>p.id===get<HTMLSelectElement>('profiles').value);if(!p)throw Error('Build or import a profile first.');return p;};
- const action = (id:string, fn:()=>void|Promise<void>) => get(id).addEventListener('click',()=>{Promise.resolve().then(fn).catch(e=>status(String(e.message||e)));});
+ const action = (id:string, fn:()=>void|Promise<void>) => get(id).addEventListener('click',()=>{
+  const nearby = id === 'split' || id === 'save-sentence' ? get('preview-status') : null;
+  if (nearby) nearby.textContent = 'Processing selected text...';
+  Promise.resolve().then(fn).then(()=>{if(nearby)nearby.textContent=get('status').textContent;}).catch(e=>{
+   const message=String(e.message||e); status(message);
+   if(nearby){nearby.textContent=message;nearby.style.color='#ffaaaa';}
+  });
+ });
  const draw=()=>{if(!source)return;ctx.putImageData(source,0,0);if(selection){ctx.strokeStyle='#ff9900';ctx.strokeRect(selection.x+.5,selection.y+.5,selection.w,selection.h);}};
  const load=(data:ImageData)=>{source=data;canvas.width=data.width;canvas.height=data.height;selection=null;draw();status('Image loaded. Select a sentence or character.');};
  action('capture',()=>{const data=capture();if(!data)throw Error('No chat capture available yet. Load a PNG instead.');load(data);});
@@ -51,11 +58,23 @@ export function setupFontTraining(capture: () => ImageData | null, apply: (p: Fo
   return {data,slices};
  };
  action('split',()=>{
-  const {slices}=sentence();draw();
+  get<HTMLCanvasElement>('preview').hidden=true;
+  get('splits').textContent='';
+  get('preview-status').style.color='';
+  const {data,slices}=sentence();draw();
+  const preview=get<HTMLCanvasElement>('preview');
+  const zoom=3;
+  preview.width=data.width*zoom;preview.height=data.height*zoom;
+  const offscreen=document.createElement('canvas');offscreen.width=data.width;offscreen.height=data.height;
+  offscreen.getContext('2d')!.putImageData(data,0,0);
+  const pc=preview.getContext('2d')!;pc.imageSmoothingEnabled=false;pc.drawImage(offscreen,0,0,preview.width,preview.height);
+  pc.strokeStyle='#00ffff';
+  for(const g of slices)pc.strokeRect(g.x*zoom+.5,g.y*zoom+.5,g.width*zoom,g.height*zoom);
+  preview.hidden=false;
   ctx.strokeStyle='#00ffff';
   for(const g of slices)ctx.strokeRect(selection!.x+g.x+.5,selection!.y+g.y+.5,g.width,g.height);
   get('splits').textContent=slices.map(g=>`${g.char}: ${g.x}:${g.x+g.width}`).join(' | ');
-  status('Review cyan boxes and labels, then save sentence glyphs.');
+  status(`Preview ready: ${slices.length} characters. Review the enlarged cyan boxes below, then save sentence glyphs.`);
  });
  action('save-sentence',()=>{
   const {data,slices}=sentence();
