@@ -34,38 +34,39 @@ export function splitSentence(image: ImageData, text: string, color: number[], t
    }
    if(ranges.length!==chars.length) {
     if(!ranges.length)throw Error(`Line ${row+1}: no text found. Click a solid text pixel to sample its color first.`);
-    // Align labeled characters to the image rather than treating every connected
-    // column run as a letter. Dots and broken strokes can create extra runs.
-    const first=ranges[0][0],last=ranges[ranges.length-1][1];
-    const tokens=Array.from(line.trim());
-    const weight=(c:string)=> /\s/.test(c)?0.55:/[ilI!.,:;'|]/.test(c)?0.45:/[mwMW@]/.test(c)?1.4:1;
-    const unit=(last-first)/tokens.reduce((n,c)=>n+weight(c),0);
-    const costs=new Map<number,{score:number, cuts:number[]}>();
-    costs.set(first,{score:0,cuts:[first]});
-    let previous=costs;
-    for(let t=0;t<tokens.length;t++){
-     const next=new Map<number,{score:number,cuts:number[]}>();
-     const expected=unit*weight(tokens[t]);
-     for(const [start,state] of previous){
-      const min=Math.max(1,Math.floor(expected*0.35));
-      const max=Math.max(min,Math.ceil(expected*2));
-      for(let end=start+min;end<=Math.min(last,start+max);end++){
-       if(t===tokens.length-1 && end!==last)continue;
-       if(last-end<tokens.length-t-1)continue;
-       const hasInk=ink.slice(start,end).some(Boolean);
-       const space=/\s/.test(tokens[t]);
-       if(!space&&!hasInk)continue;
-       const cut=end<last ? Math.min(density[end-1],density[end])*2 : 0;
-       const score=state.score+((end-start-expected)/Math.max(expected,1))**2+cut+(space&&hasInk?4:0);
-       if(score<(next.get(end)?.score??Infinity))next.set(end,{score,cuts:[...state.cuts,end]});
+    // Partition words using their widest blank gaps, then merge disconnected
+    // components into letters. Never invent a boundary through an ink stroke.
+    const words=line.trim().split(/\s+/);
+    const gaps=ranges.slice(0,-1).map((r,i)=>({index:i,width:ranges[i+1][0]-r[1]}));
+    const separators=new Set(gaps.sort((a,b)=>b.width-a.width).slice(0,words.length-1).map(g=>g.index));
+    const groups:number[][][]=[[]];
+    ranges.forEach((r,i)=>{groups[groups.length-1].push(r);if(separators.has(i))groups.push([]);});
+    if(groups.length!==words.length)throw Error(`Line ${row+1}: cannot locate the word spaces. Check text color, threshold, and crop.`);
+    const aligned:number[][]=[];
+    words.forEach((word,wi)=>{
+     const parts=groups[wi],letters=Array.from(word);
+     if(parts.length<letters.length)throw Error(`Line ${row+1}, word "${word}": touching strokes prevent a safe split. Adjust the ink threshold or supply character boundaries. No guessed glyphs were saved.`);
+     const weight=(c:string)=>/[ilI!.,:;'|]/.test(c)?0.45:/[mwMW@]/.test(c)?1.4:1;
+     const total=parts[parts.length-1][1]-parts[0][0];
+     const unit=total/letters.reduce((n,c)=>n+weight(c),0);
+     let states=new Map<number,{score:number,ranges:number[][]}>([[0,{score:0,ranges:[]}]]);
+     for(let n=0;n<letters.length;n++){
+      const next=new Map<number,{score:number,ranges:number[][]}>();
+      for(const [start,state] of states)for(let end=start+1;end<=parts.length-(letters.length-n-1);end++){
+       if(n===letters.length-1&&end!==parts.length)continue;
+       const left=parts[start][0],right=parts[end-1][1],expected=unit*weight(letters[n]);
+       // Large internal gaps are unlikely to belong to a single character.
+       let gapPenalty=0;for(let k=start;k<end-1;k++)gapPenalty+=(parts[k+1][0]-parts[k][1])**2;
+       const score=state.score+((right-left-expected)/Math.max(1,expected))**2+gapPenalty*.3;
+       if(score<(next.get(end)?.score??Infinity))next.set(end,{score,ranges:[...state.ranges,[left,right]]});
       }
+      states=next;
      }
-     previous=next;
-    }
-    const best=previous.get(last);
-    if(!best)throw Error(`Line ${row+1}: could not align the typed text. Check the crop and transcription or enter boundaries.`);
-    ranges=[];
-    tokens.forEach((c,i)=>{if(!/\s/.test(c))ranges.push([best.cuts[i],best.cuts[i+1]]);});
+     const best=states.get(parts.length);
+     if(!best)throw Error(`Line ${row+1}: unable to align "${word}" safely.`);
+     aligned.push(...best.ranges);
+    });
+    ranges=aligned;
    }
   }
   ranges.forEach(([x,end],i)=>{if(!edits.length){while(x<end-1&&!ink[x])x++;while(end>x+1&&!ink[end-1])end--;}if(!ink.slice(x,end).some(Boolean))throw Error('A character selection contains no text pixels.');result.push({char:chars[i],x,y,width:end-x,height});});
