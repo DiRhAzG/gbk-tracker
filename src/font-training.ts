@@ -1,4 +1,4 @@
-import { splitSentence } from './sentence-training';
+import { splitSentence, splitSentenceAdaptive } from './sentence-training';
 import * as OCR from 'alt1/ocr';
 import { FontProfile, bundledProfiles, profiles, storeProfile, validateProfile } from './font-profiles';
 export function setupFontTraining(capture: () => ImageData | null, apply: (p: FontProfile | null) => void) {
@@ -106,8 +106,9 @@ export function setupFontTraining(capture: () => ImageData | null, apply: (p: Fo
  const sentence = () => {
   const data=crop(),text=get<HTMLTextAreaElement>('text').value;
   const color=input('color').value.match(/\w\w/g)!.map(h=>parseInt(h,16));
-  const slices=splitSentence(data,text,color,num('threshold'),num('line'),get<HTMLTextAreaElement>('boundaries').value);
-  return {data,slices};
+  const result=splitSentenceAdaptive(data,text,color,num('threshold'),num('line'),get<HTMLTextAreaElement>('boundaries').value);
+  input('threshold').value=String(result.threshold);
+  return {data,slices:result.slices};
  };
  action('split',()=>{
   get<HTMLCanvasElement>('preview').hidden=true;
@@ -126,7 +127,7 @@ export function setupFontTraining(capture: () => ImageData | null, apply: (p: Fo
   ctx.strokeStyle='#00ffff';
   for(const g of slices)ctx.strokeRect((selection!.x+g.x)*zoomValue(),(selection!.y+g.y)*zoomValue(),g.width*zoomValue(),g.height*zoomValue());
   get('splits').textContent=slices.map(g=>`${g.char}: ${g.x}:${g.x+g.width}`).join(' | ');
-  status(`Preview ready: ${slices.length} characters. Review the enlarged cyan boxes below, then save sentence glyphs.`);
+  status(`Preview ready: ${slices.length} characters, ink threshold ${num('threshold').toFixed(2)}. Review the enlarged cyan boxes below, then save sentence glyphs.`);
  });
  action('save-sentence',()=>{
   const {data,slices}=sentence();

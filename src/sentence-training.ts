@@ -73,3 +73,16 @@ export function splitSentence(image: ImageData, text: string, color: number[], t
  });
  return result;
 }
+
+/** Find a usable ink mask without requiring a user to tune every capture. */
+export function splitSentenceAdaptive(image: ImageData, text: string, color: number[], threshold: number,
+ lineheight: number, boundaries = ''): {slices: GlyphSlice[], threshold: number} {
+ if(boundaries.trim()) return {slices:splitSentence(image,text,color,threshold,lineheight,boundaries),threshold};
+ const candidates=[threshold,...Array.from({length:10},(_,i)=>0.5+i*0.05)].filter((v,i,a)=>v>=0.1&&v<=1&&a.indexOf(v)===i);
+ let original: unknown;
+ for(const candidate of candidates){
+  try{return {slices:splitSentence(image,text,color,candidate,lineheight),threshold:candidate};}
+  catch(e){if(!original)original=e;if(!/touching|word spaces|no text|unable to align/.test(String(e)))throw e;}
+ }
+ throw original;
+}
