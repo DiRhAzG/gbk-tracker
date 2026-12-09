@@ -69,7 +69,17 @@ export function splitSentence(image: ImageData, text: string, color: number[], t
     ranges=aligned;
    }
   }
-  ranges.forEach(([x,end],i)=>{if(!edits.length){while(x<end-1&&!ink[x])x++;while(end>x+1&&!ink[end-1])end--;}if(!ink.slice(x,end).some(Boolean))throw Error('A character selection contains no text pixels.');result.push({char:chars[i],x,y,width:end-x,height});});
+  if(!edits.length) {
+   // Strong ink locates glyphs, but faint antialiased edge pixels still belong
+   // to them. Give each side one pixel without crossing the neighboring glyph.
+   const tight=ranges.map(([left,right])=>{while(left<right-1&&!ink[left])left++;while(right>left+1&&!ink[right-1])right--;return [left,right];});
+   ranges=tight.map(([left,right],i)=>{
+    const min=i?Math.ceil((tight[i-1][1]+left)/2):0;
+    const max=i+1<tight.length?Math.ceil((right+tight[i+1][0])/2):image.width;
+    return [Math.max(min,left-1),Math.min(max,right+1)];
+   });
+  }
+  ranges.forEach(([x,end],i)=>{if(!ink.slice(x,end).some(Boolean))throw Error('A character selection contains no text pixels.');result.push({char:chars[i],x,y,width:end-x,height});});
  });
  return result;
 }
