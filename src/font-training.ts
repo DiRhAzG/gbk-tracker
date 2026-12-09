@@ -52,7 +52,7 @@ export function setupFontTraining(capture: () => ImageData | null, apply: (p: Fo
   const z=zoomValue();canvas.width=source.width*z;canvas.height=source.height*z;
   ctx.imageSmoothingEnabled=false;ctx.drawImage(originalCanvas(),0,0,canvas.width,canvas.height);
   if(input('grid').checked&&z>=3){ctx.strokeStyle='rgba(180,180,180,.3)';ctx.lineWidth=1;ctx.beginPath();for(let x=0;x<=source.width;x++){ctx.moveTo(x*z+.5,0);ctx.lineTo(x*z+.5,canvas.height);}for(let y=0;y<=source.height;y++){ctx.moveTo(0,y*z+.5);ctx.lineTo(canvas.width,y*z+.5);}ctx.stroke();}
-  if(selection){ctx.strokeStyle='#ff9900';ctx.lineWidth=2;ctx.strokeRect(selection.x*z,selection.y*z,selection.w*z,selection.h*z);}
+  if(selection){ctx.strokeStyle='#ff9900';ctx.lineWidth=2;ctx.fillStyle='rgba(255,153,0,.12)';ctx.fillRect(selection.x*z,selection.y*z,selection.w*z,selection.h*z);ctx.strokeRect(selection.x*z,selection.y*z,selection.w*z,selection.h*z);}
  };
  get('zoom').addEventListener('change',draw);input('grid').addEventListener('change',draw);
  const load=(data:ImageData)=>{get<HTMLTextAreaElement>('boundaries').value='';get<HTMLCanvasElement>('preview').hidden=true;source=data;canvas.width=data.width;canvas.height=data.height;selection=null;draw();status('Image loaded. Select a sentence or character.');};
@@ -61,7 +61,17 @@ export function setupFontTraining(capture: () => ImageData | null, apply: (p: Fo
  let start:{x:number,y:number}|null=null;
  const point=(e:PointerEvent)=>{const r=canvas.getBoundingClientRect();return{x:Math.max(0,Math.min((source?.width||1)-1,Math.floor((e.clientX-r.left)*(source?.width||1)/r.width))),y:Math.max(0,Math.min((source?.height||1)-1,Math.floor((e.clientY-r.top)*(source?.height||1)/r.height)))};};
  canvas.onpointerdown=e=>{if(!source)return;start=point(e);canvas.setPointerCapture(e.pointerId);};
- canvas.onpointercancel=()=>{start=null;};
+ canvas.onpointermove=e=>{
+  if(!start||!source)return;
+  const end=point(e);
+  // A stationary click remains available for sampling the text color.
+  if(end.x===start.x&&end.y===start.y)return;
+  selection={x:Math.min(start.x,end.x),y:Math.min(start.y,end.y),w:Math.abs(end.x-start.x)+1,h:Math.abs(end.y-start.y)+1};
+  get('selection').textContent=JSON.stringify(selection);
+  get<HTMLTextAreaElement>('boundaries').value='';get<HTMLCanvasElement>('preview').hidden=true;
+  draw();
+ };
+ canvas.onpointercancel=()=>{start=null;draw();};
  canvas.onpointerup=e=>{if(!start||!source)return;const end=point(e);if(end.x===start.x&&end.y===start.y){const i=(end.y*source.width+end.x)*4;input('color').value='#'+Array.from(source.data.slice(i,i+3)).map(n=>n.toString(16).padStart(2,'0')).join('');}else{selection={x:Math.min(start.x,end.x),y:Math.min(start.y,end.y),w:Math.abs(end.x-start.x)+1,h:Math.abs(end.y-start.y)+1};get('selection').textContent=JSON.stringify(selection);get<HTMLTextAreaElement>('boundaries').value='';get<HTMLCanvasElement>('preview').hidden=true;draw();}start=null;};
  const crop=()=>{if(!source||!selection)throw Error('Select a crop first.');const d=originalCanvas().getContext("2d")!.getImageData(selection.x,selection.y,selection.w,selection.h);draw();return d;};
  let previewSlices: ReturnType<typeof splitSentence> = [];

@@ -8,7 +8,16 @@ export function setupChatArea(setArea: (area: {x:number,y:number,width:number,he
  const point=(e:PointerEvent)=>{const r=canvas.getBoundingClientRect();return{x:Math.max(0,Math.min(canvas.width-1,Math.floor((e.clientX-r.left)*canvas.width/r.width))),y:Math.max(0,Math.min(canvas.height-1,Math.floor((e.clientY-r.top)*canvas.height/r.height)))};};
  root.querySelector('#ca-capture')!.addEventListener('click',()=>{try{if(!window.alt1)throw Error('Open in Alt1 to capture the game.');const img=a1lib.captureHoldFullRs();pixels=img.toData();origin={x:img.x,y:img.y};canvas.width=pixels.width;canvas.height=pixels.height;ctx.putImageData(pixels,0,0);area=null;status.textContent='Drag around the chat text.';}catch(e){status.textContent=String(e);}});
  canvas.onpointerdown=e=>{if(!pixels)return;start=point(e);canvas.setPointerCapture(e.pointerId);};
- canvas.onpointerup=e=>{if(!start||!pixels)return;const end=point(e);area={x:Math.min(start.x,end.x),y:Math.min(start.y,end.y),width:Math.abs(start.x-end.x)+1,height:Math.abs(start.y-end.y)+1};ctx.putImageData(pixels,0,0);ctx.strokeStyle='#ff9900';ctx.strokeRect(area.x,area.y,area.width,area.height);status.textContent=JSON.stringify(area);start=null;};
+ const updateSelection=(e:PointerEvent)=>{
+  if(!start||!pixels)return;
+  const end=point(e);
+  area={x:Math.min(start.x,end.x),y:Math.min(start.y,end.y),width:Math.abs(start.x-end.x)+1,height:Math.abs(start.y-end.y)+1};
+  ctx.putImageData(pixels,0,0);ctx.fillStyle='rgba(255,153,0,.12)';ctx.fillRect(area.x,area.y,area.width,area.height);
+  ctx.strokeStyle='#ff9900';ctx.strokeRect(area.x,area.y,area.width,area.height);status.textContent=JSON.stringify(area);
+ };
+ canvas.onpointermove=updateSelection;
+ canvas.onpointerup=e=>{updateSelection(e);start=null;};
+ canvas.onpointercancel=()=>{start=null;};
  root.querySelector('#ca-save')!.addEventListener('click',()=>{try{if(!area)throw Error('Capture and select the chat text first.');setArea({...area,x:area.x+origin.x,y:area.y+origin.y,bottom:Number(root.querySelector<HTMLInputElement>('#ca-bottom')!.value)});status.textContent='Corner images saved. The reader searches for both corners each capture; no screen coordinates are saved.';}catch(e){status.textContent=String(e);}});
  root.querySelector('#ca-auto')!.addEventListener('click',()=>{try{setArea(null);status.textContent='Automatic detection enabled.';}catch(e){status.textContent=String(e);}});
 }
